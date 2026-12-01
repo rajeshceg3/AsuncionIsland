@@ -156,16 +156,27 @@ function bakeFlat(geo, rgb, rng, jitter = 0.08) {
   return g;
 }
 function rockGeometry(rng, tall) {
-  const g = new THREE_.IcosahedronGeometry(1, 1);
+  /* smooth-shaded boulder: finer mesh, two noise octaves for pitting, vertex colour
+     darkening toward the base and into crevices, so it reads as weathered stone,
+     not a faceted gem */
+  const g = new THREE_.IcosahedronGeometry(1, 3);
   const p = g.attributes.position;
   const seed = rng() * 100;
   for (let i = 0; i < p.count; i++) {
-    /* displace by position, so shared corners move together and the faces stay joined */
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const k = 0.82 + vnoise(x * 1.7 + seed, z * 1.7 + y * 1.3 + seed) * 0.36;
+    const k = 0.84 + vnoise(x * 1.5 + seed, z * 1.5 + y * 1.3 + seed) * 0.3 + (vnoise(x * 6 + seed, z * 6 + y * 5) - 0.5) * 0.07;
     p.setXYZ(i, x * k, y * k * tall, z * k);
   }
-  return bakeFlat(g, C.rock, rng, 0.2);
+  g.computeVertexNormals();
+  const n = g.attributes.normal, cnt = p.count, col = new Float32Array(cnt * 3);
+  for (let i = 0; i < cnt; i++) {
+    const up = n.getY(i) * 0.5 + 0.5;
+    const grain = vnoise(p.getX(i) * 9 + seed, p.getZ(i) * 9 + p.getY(i) * 7);
+    const s = lightShade(n.getX(i), n.getY(i), n.getZ(i)) * (0.55 + 0.45 * Math.min(1, (p.getY(i) / tall + 1) * 0.5 + 0.15)) * (0.88 + 0.24 * grain) * (0.9 + 0.2 * up);
+    for (let k = 0; k < 3; k++) col[i * 3 + k] = Math.min(1, C.rock[k] * s);
+  }
+  g.setAttribute("color", new THREE_.BufferAttribute(col, 3));
+  return g;
 }
 
 let THREE_;
@@ -245,10 +256,12 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
   /* lava rubble: boulders in clusters along the shore and up the slope. Size and density rise
      toward the headlands, so the near ground is not a bare slab. */
   const rocks = new THREE.Group();
+  const aoSpots = [];
   const rockInstances = [[], [], [], []];
   function placeRock(index, position, scale, rotation) {
     const d = new THREE.Object3D(); d.position.copy(position); d.scale.copy(scale); d.rotation.y=rotation; d.updateMatrix();
     rockInstances[index].push(d.matrix.clone());
+    aoSpots.push([position.x, position.y, position.z, Math.max(scale.x, scale.z)]);
   }
   const rockGeos = [0, 1, 2, 3].map(() => rockGeometry(rng, 0.7 + rng() * 0.5));
   const rockMat = new THREE.MeshBasicMaterial({ vertexColors: true });
@@ -282,6 +295,16 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
     const batch = new THREE.InstancedMesh(rockGeos[i], rockMat, matrices.length);
     matrices.forEach((m,j)=>batch.setMatrixAt(j,m)); batch.computeBoundingSphere(); rocks.add(batch);
   });
+  /* soft contact shadow: a dark disc under each boulder grounds it on the sand */
+  {
+    const aoG = new THREE.CircleGeometry(1, 20); aoG.rotateX(-Math.PI / 2);
+    const aoM = new THREE.MeshBasicMaterial({ color: "#050403", transparent: true, opacity: 0.42, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    aoM.onBeforeCompile = tintShader;
+    const ao = new THREE.InstancedMesh(aoG, aoM, aoSpots.length), od = new THREE.Object3D();
+    aoSpots.forEach(([x, y, z, s], i) => { od.position.set(x, heightAt(x, z) + 0.04, z); od.scale.set(s * 1.5, 1, s * 1.5); od.updateMatrix(); ao.setMatrixAt(i, od.matrix); });
+    ao.computeBoundingSphere();
+    group.add(ao);
+  }
   group.add(rocks);
 
   // Broken basalt grains gathered just above the wash, each seated on the beach.
@@ -309,7 +332,7 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
     g.computeVertexNormals();
     const n = g.attributes.normal, col = new Float32Array(p.count * 3);
     for (let i = 0; i < p.count; i++) {
-      const up = n.getY(i) * 0.5 + 0.5, s = 0.45 + 0.7 * up * up + 0.1 * vnoise(p.getX(i) * 5, p.getZ(i) * 5);
+      const up = n.getY(i) * 0.5 + 0.5, s = (0.45 + 0.7 * up * up + 0.1 * vnoise(p.getX(i) * 5, p.getZ(i) * 5)) * (0.62 + 0.38 * Math.min(1, Math.max(0, (p.getY(i) + 0.8) / 1.6)));
       col[i * 3] = s; col[i * 3 + 1] = s; col[i * 3 + 2] = s;
     }
     g.setAttribute("color", new THREE.BufferAttribute(col, 3));

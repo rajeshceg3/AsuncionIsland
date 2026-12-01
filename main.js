@@ -269,7 +269,7 @@ const CHAPTERS = [
   { skyTop: "#ffedd2", skyBot: "#f6d3a3", fog: ["#f6d3a3", 0.014], far: "#9a8874", mid: "#7a6a56", near: "#5f5346",
     volcano: 1, volcanoC: "#453b33", plume: 0.85, glow: 0.5, jungle: 0, sand: 0, water: 0, foam: 0,
     birds: 0.25, stars: 0, motes: ["#fff2dc", 0.3], night: false, tint: "#ffd2a8", sun: 0.9,
-    caption: "The island is still being born.", whisper: "No roads, no voices. Only the mountain, breathing." },
+    caption: "Sulphur on the wind. The ground still warm.", whisper: "No roads, no voices. Only the mountain, breathing." },
   { skyTop: "#eef7ea", skyBot: "#d4ead9", fog: ["#d4ead9", 0.03], far: "#8ab48a", mid: "#5d8f5f", near: "#3c6b40",
     volcano: 0, volcanoC: "#4c5f4a", plume: 0, glow: 0, jungle: 0.9, sand: 0, water: 0, foam: 0,
     birds: 0.3, stars: 0, motes: ["#f4ffef", 0.5], night: false, tint: "#eef3e2", sun: 0.7,
@@ -335,6 +335,17 @@ addEventListener("pointermove", (e) => {
   if (chromeZone) wakeChrome();
 });
 document.addEventListener("pointerleave", () => { chromeZone = false; });
+/* global Left/Right step the faces (same wrap as Drift on). The dock and the
+   focused canvas keep their own arrow handling. */
+addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+  if (e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.defaultPrevented) return;
+  const t = e.target;
+  if (t === canvas || (dock && dock.contains(t))) return;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  if (document.querySelector('dialog[open], [role="dialog"]:not([hidden]), [aria-modal="true"]')) return;
+  setChapter((chapter + (e.key === "ArrowRight" ? 1 : CHAPTERS.length - 1)) % CHAPTERS.length);
+});
 addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !chromePinned) { chromeZone = false; clearTimeout(idleTimer); document.body.classList.remove("chrome-on"); blurInChrome(); }
   else if (e.key === "Tab") wakeChrome();
