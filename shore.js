@@ -103,6 +103,20 @@ function terrainColor(x, z, h, ny) {
   c = mix3(c, mix3(C.leaf1, C.leaf2, fbm(x * 0.09, z * 0.09)), lush);
   c = mix3(c, mix3(C.lava, C.ash, fbm(x * 0.1, z * 0.1)), smooth(40, 100, h) * (1 - lush * 0.7));
   c = mix3(c, C.cap, smooth(120, 150, h) * 0.45);
+  /* tonal variety on the meadow: dry ochre patches, deep green hollows, fine speckle */
+  const meadow = lush > 0.02 ? 1 : 0;
+  const dry = smooth(0.58, 0.8, vnoise(x * 0.11 + 31, z * 0.11 + 7)), deep = smooth(0.6, 0.82, vnoise(x * 0.17 + 3, z * 0.17 + 19));
+  c = mix3(c, hex("#9a8f4e"), dry * 0.55 * Math.min(1, lush * 3));
+  c = mix3(c, hex("#2f4a29"), deep * 0.5 * Math.min(1, lush * 3));
+  c = mix3(c, mix3(C.leaf1, C.leaf2, vnoise(x * 1.8, z * 1.8)), 0.18 * meadow);
+  /* a worn footpath leaves the first station toward the cone, wandering */
+  const pz = z - 22;
+  if (pz > 0 && pz < 240) {
+    const xp = 0.07 * pz + 3.2 * Math.sin(pz * 0.045) + 1.4 * Math.sin(pz * 0.13 + 1);
+    const w = 1.1 + 0.5 * vnoise(pz * 0.2, 4.4), off = Math.abs(x - xp);
+    const edge = 1 - smooth(w * 0.5, w * 1.4, off), fade = smooth(0, 14, pz) * (1 - smooth(170, 240, pz));
+    c = mix3(c, mix3(hex("#8a7a60"), hex("#a39577"), vnoise(x * 2.2, z * 2.2)), edge * fade * 0.85);
+  }
   if (d < 0) c = mix3(c, C.rock, smooth(0.3, 2.2, h));        // rock on the headlands
   return c;
 }
@@ -361,6 +375,40 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
   });
   canopy.frustumCulled = false;
   group.add(canopy);
+
+  /* grass tufts: slim two-tone blades in clusters on the meadow, thicker near the viewpoints */
+  {
+    const tg = new THREE.BufferGeometry(), tp = [], tcl = [];
+    for (let b = 0; b < 8; b++) {
+      const a = b * 2.4 + rng(), hh = 0.35 + rng() * 0.45, w = 0.035 + rng() * 0.03, ln = 0.12 + rng() * 0.2, ca = Math.cos(a), sa = Math.sin(a), ox = ca * 0.1, oz = sa * 0.1;
+      tp.push(ox - sa * w, 0, oz + ca * w, ox + sa * w, 0, oz - ca * w, ox + ca * ln, hh, oz + sa * ln);
+      tcl.push(0.4, 0.42, 0.3, 0.4, 0.42, 0.3, 1.1, 1.1, 0.75);
+    }
+    tg.setAttribute("position", new THREE.Float32BufferAttribute(tp, 3));
+    tg.setAttribute("color", new THREE.Float32BufferAttribute(tcl, 3));
+    const spots = [];
+    for (let tries = 0; tries < 30000 && spots.length < 2600; tries++) {
+      const near = rng() < 0.55, st = STATIONS[(rng() * 4) | 0];
+      const x = near ? st.x + (rng() - 0.5) * 120 : (rng() - 0.5) * 360, z = near ? st.z + (rng() - 0.5) * 120 : rng() * 300;
+      const d = z - shoreAt(x), h = heightAt(x, z);
+      if (d < 9 || h > 70 || nearStation(x, z, 3)) continue;
+      const sl = Math.abs(heightAt(x + 2, z) - h) + Math.abs(heightAt(x, z + 2) - h);
+      if (sl > 3.5) continue;
+      const patch = fbm(x * 0.045 + 5, z * 0.045 + 2);
+      if (patch < 0.4 + rng() * 0.15) continue;
+      spots.push([x, h, z]);
+    }
+    const tm = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    tm.onBeforeCompile = tintShader;
+    const tf = new THREE.InstancedMesh(tg, tm, spots.length), td = new THREE.Object3D(), tcc = new THREE.Color();
+    spots.forEach(([x, h, z], i) => {
+      td.position.set(x, h - 0.02, z); td.rotation.set(0, rng() * 6.28, 0); td.scale.setScalar(0.8 + rng() * 1.6); td.updateMatrix();
+      tf.setMatrixAt(i, td.matrix);
+      const k = mix3(C.leaf1, C.leaf2, rng()); const dry2 = rng() < 0.25; tcc.setRGB(k[0] * (dry2 ? 1.5 : 1.15), k[1] * (dry2 ? 1.25 : 1.15), k[2] * (dry2 ? 0.8 : 1.1)); tf.setColorAt(i, tcc);
+    });
+    tf.frustumCulled = false;
+    group.add(tf);
+  }
 
   /* a low sun over the water */
   const sun = new THREE.Mesh(new THREE.CircleGeometry(34, 40), new THREE.MeshBasicMaterial({ color: "#fff6dc", transparent: true, opacity: 0.85, fog: false, depthWrite: false }));

@@ -307,7 +307,7 @@ const GREET = 2600;
 const chromeUI = [document.getElementById("masthead"), document.getElementById("dock")];
 const pinBtn = document.getElementById("pin-chrome");
 const hintBtn = document.getElementById("chrome-hint");
-let chromePinned = false, chromeZone = false, switching = false;
+let chromePinned = false, chromeZone = false, switching = false, engaged = false;   // controls stay up until the first interaction
 try { chromePinned = localStorage.getItem("asuncion-chrome-pin") === "1"; } catch (_) {}
 const chromeHeld = () => chromeZone || chromeUI.some((el) => el.matches(":focus-within") || el.matches(":hover"));
 function blurInChrome() { const a = document.activeElement; if (a && chromeUI.some((el) => el.contains(a))) a.blur(); }
@@ -319,8 +319,13 @@ function retireChrome() {
 function wakeChrome() {
   clearTimeout(idleTimer);
   document.body.classList.add("chrome-on");
-  if (!chromePinned) idleTimer = setTimeout(retireChrome, GREET);
+  if (!chromePinned && engaged) idleTimer = setTimeout(retireChrome, GREET);
 }
+/* any tap, key or wheel engages the idle-retire; the wake never swallows the tap */
+const engage = () => { engaged = true; wakeChrome(); };
+addEventListener("pointerdown", engage, true);
+addEventListener("wheel", engage, { passive: true });
+addEventListener("keydown", (e) => { if (e.key.startsWith("Arrow") || e.key === "Tab") engage(); });
 function setChromePin(v) {
   chromePinned = v; pinBtn.setAttribute("aria-pressed", String(v));
   try { localStorage.setItem("asuncion-chrome-pin", v ? "1" : "0"); } catch (_) {}
@@ -425,6 +430,8 @@ dock.addEventListener("click", (e) => {
   if (suppressDockClick) { e.preventDefault(); e.stopPropagation(); suppressDockClick = false; }
 }, true);
 dock.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+  if (document.querySelector('dialog[open], [role="dialog"]:not([hidden]), [aria-modal="true"]')) return;
   if (e.key === "ArrowRight") {
     e.preventDefault();
     setChapter((chapter + 1) % CHAPTERS.length);
