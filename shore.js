@@ -25,6 +25,28 @@ export function shoreAt(x) {
     - 20 * Math.exp(-(((x - 58) / 20) ** 2))
     - 16 * Math.exp(-(((x + 66) / 17) ** 2));
 }
+/* camera stations: one per chapter, each a real spot on the island.
+   yaw is the look-around value (the renderer applies a -0.72 offset). */
+export const STATIONS = [
+  { x: 0, z: 30, yaw: -2.35, pitch: 0.16 },    // volcano: from the beach, facing the cone
+  { x: -12, z: 118, yaw: 0.58, pitch: -0.08 }, // jungle: on the flank, over the canopy to the sea
+  { x: 0, z: 2, yaw: 0, pitch: 0.02 },         // shore: standing on the black sand
+  { x: 34, z: 4, yaw: 1.9, pitch: 0.1 },    // wings: on the high point, along the cove
+];
+const nearStation = (x, z, r) => STATIONS.some((s) => Math.hypot(x - s.x, z - s.z) < r);
+
+/* global day-to-night tint shared by every lit world material */
+const TINT = { value: null };
+function tintShader(sh) {
+  sh.uniforms.uTint = TINT;
+  sh.fragmentShader =
+    "uniform vec3 uTint;\n" +
+    sh.fragmentShader.replace(
+      "#include <color_fragment>",
+      "#include <color_fragment>\n diffuseColor.rgb *= uTint;",
+    );
+}
+
 const VOLCANO = { x: 20, z: 320, h: 165, r: 250 };
 export function heightAt(x, z) {
   const d = z - shoreAt(x);
@@ -81,6 +103,20 @@ function terrainColor(x, z, h, ny) {
   c = mix3(c, mix3(C.leaf1, C.leaf2, fbm(x * 0.09, z * 0.09)), lush);
   c = mix3(c, mix3(C.lava, C.ash, fbm(x * 0.1, z * 0.1)), smooth(40, 100, h) * (1 - lush * 0.7));
   c = mix3(c, C.cap, smooth(120, 150, h) * 0.45);
+  /* tonal variety on the meadow: dry ochre patches, deep green hollows, fine speckle */
+  const meadow = lush > 0.02 ? 1 : 0;
+  const dry = smooth(0.58, 0.8, vnoise(x * 0.11 + 31, z * 0.11 + 7)), deep = smooth(0.6, 0.82, vnoise(x * 0.17 + 3, z * 0.17 + 19));
+  c = mix3(c, hex("#9a8f4e"), dry * 0.55 * Math.min(1, lush * 3));
+  c = mix3(c, hex("#2f4a29"), deep * 0.5 * Math.min(1, lush * 3));
+  c = mix3(c, mix3(C.leaf1, C.leaf2, vnoise(x * 1.8, z * 1.8)), 0.18 * meadow);
+  /* a worn footpath leaves the first station toward the cone, wandering */
+  const pz = z - 22;
+  if (pz > 0 && pz < 240) {
+    const xp = 0.07 * pz + 3.2 * Math.sin(pz * 0.045) + 1.4 * Math.sin(pz * 0.13 + 1);
+    const w = 1.1 + 0.5 * vnoise(pz * 0.2, 4.4), off = Math.abs(x - xp);
+    const edge = 1 - smooth(w * 0.5, w * 1.4, off), fade = smooth(0, 14, pz) * (1 - smooth(170, 240, pz));
+    c = mix3(c, mix3(hex("#8a7a60"), hex("#a39577"), vnoise(x * 2.2, z * 2.2)), edge * fade * 0.85);
+  }
   if (d < 0) c = mix3(c, C.rock, smooth(0.3, 2.2, h));        // rock on the headlands
   return c;
 }
@@ -113,6 +149,7 @@ function buildTerrain() {
   geo.setAttribute("color", new THREE_.BufferAttribute(col, 3));
   const material = new THREE_.MeshBasicMaterial({ vertexColors: true });
   material.onBeforeCompile = shader => {
+    tintShader(shader);
     shader.vertexShader = 'varying vec3 vGround;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = position;');
     shader.fragmentShader = 'varying vec3 vGround;\n' + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
       float grain = fract(sin(dot(floor(vGround.xz * 95.0),vec2(127.1,311.7))) * 43758.5453);
@@ -133,21 +170,33 @@ function bakeFlat(geo, rgb, rng, jitter = 0.08) {
   return g;
 }
 function rockGeometry(rng, tall) {
-  const g = new THREE_.IcosahedronGeometry(1, 1);
+  /* smooth-shaded boulder: finer mesh, two noise octaves for pitting, vertex colour
+     darkening toward the base and into crevices, so it reads as weathered stone,
+     not a faceted gem */
+  const g = new THREE_.IcosahedronGeometry(1, 3);
   const p = g.attributes.position;
   const seed = rng() * 100;
   for (let i = 0; i < p.count; i++) {
-    /* displace by position, so shared corners move together and the faces stay joined */
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const k = 0.82 + vnoise(x * 1.7 + seed, z * 1.7 + y * 1.3 + seed) * 0.36;
+    const k = 0.84 + vnoise(x * 1.5 + seed, z * 1.5 + y * 1.3 + seed) * 0.3 + (vnoise(x * 6 + seed, z * 6 + y * 5) - 0.5) * 0.07;
     p.setXYZ(i, x * k, y * k * tall, z * k);
   }
-  return bakeFlat(g, C.rock, rng, 0.2);
+  g.computeVertexNormals();
+  const n = g.attributes.normal, cnt = p.count, col = new Float32Array(cnt * 3);
+  for (let i = 0; i < cnt; i++) {
+    const up = n.getY(i) * 0.5 + 0.5;
+    const grain = vnoise(p.getX(i) * 9 + seed, p.getZ(i) * 9 + p.getY(i) * 7);
+    const s = lightShade(n.getX(i), n.getY(i), n.getZ(i)) * (0.55 + 0.45 * Math.min(1, (p.getY(i) / tall + 1) * 0.5 + 0.15)) * (0.88 + 0.24 * grain) * (0.9 + 0.2 * up);
+    for (let k = 0; k < 3; k++) col[i * 3 + k] = Math.min(1, C.rock[k] * s);
+  }
+  g.setAttribute("color", new THREE_.BufferAttribute(col, 3));
+  return g;
 }
 
 let THREE_;
 export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMaterial }) {
   THREE_ = THREE;
+  if (!TINT.value) TINT.value = new THREE.Color(1, 1, 1);
   const group = new THREE.Group();
   group.visible = false;
   const rng = rngFrom(20261105);
@@ -179,6 +228,7 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
   const seaMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   const waveTime = { value: 0 };
   seaMat.onBeforeCompile = (sh) => {
+    tintShader(sh);
     sh.uniforms.uTime = waveTime;
     sh.vertexShader = "uniform float uTime;\n" + sh.vertexShader.replace("#include <begin_vertex>",
       "#include <begin_vertex>\n transformed.y += (sin(position.x * 0.045 + uTime * 0.7) + sin(position.z * 0.06 - uTime * 0.55) + sin((position.x + position.z) * 0.11 + uTime * 1.1) * 0.5) * 0.035;");
@@ -195,7 +245,7 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
     const ix = [];
     for (let i = 0; i < FN; i++) { const a = i * 2; ix.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
     geo.setIndex(ix);
-    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    const m = new THREE.Mesh(geo, (() => { const fm = new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); fm.onBeforeCompile = tintShader; return fm; })());
     m.frustumCulled = false;
     group.add(m);
     return { m, k };
@@ -220,13 +270,16 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
   /* lava rubble: boulders in clusters along the shore and up the slope. Size and density rise
      toward the headlands, so the near ground is not a bare slab. */
   const rocks = new THREE.Group();
+  const aoSpots = [];
   const rockInstances = [[], [], [], []];
   function placeRock(index, position, scale, rotation) {
     const d = new THREE.Object3D(); d.position.copy(position); d.scale.copy(scale); d.rotation.y=rotation; d.updateMatrix();
     rockInstances[index].push(d.matrix.clone());
+    aoSpots.push([position.x, position.y, position.z, Math.max(scale.x, scale.z)]);
   }
   const rockGeos = [0, 1, 2, 3].map(() => rockGeometry(rng, 0.7 + rng() * 0.5));
   const rockMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  rockMat.onBeforeCompile = tintShader;
   const rubbleSpots = [];
   for (let c = 0; c < 70; c++) {
     const x = (rng() - 0.5) * 300, d = 2 + Math.pow(rng(), 1.6) * 110;
@@ -237,7 +290,7 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
     for (let i = 0; i < n; i++) {
       const x = cx + (rng() - 0.5) * 12, z = cz + (rng() - 0.5) * 12;
       const near = Math.hypot(x, z - 2);
-      if (near < 7) continue;
+      if (near < 7 || nearStation(x, z, 6)) continue;
       if (z < shoreAt(x) + 0.4) continue;
       const big = rng() < 0.12 && near > 18 ? 2.4 : 1;
       const s = (0.3 + rng() * 1.1) * big;
@@ -256,6 +309,16 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
     const batch = new THREE.InstancedMesh(rockGeos[i], rockMat, matrices.length);
     matrices.forEach((m,j)=>batch.setMatrixAt(j,m)); batch.computeBoundingSphere(); rocks.add(batch);
   });
+  /* soft contact shadow: a dark disc under each boulder grounds it on the sand */
+  {
+    const aoG = new THREE.CircleGeometry(1, 20); aoG.rotateX(-Math.PI / 2);
+    const aoM = new THREE.MeshBasicMaterial({ color: "#050403", transparent: true, opacity: 0.42, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    aoM.onBeforeCompile = tintShader;
+    const ao = new THREE.InstancedMesh(aoG, aoM, aoSpots.length), od = new THREE.Object3D();
+    aoSpots.forEach(([x, y, z, s], i) => { od.position.set(x, heightAt(x, z) + 0.04, z); od.scale.set(s * 1.5, 1, s * 1.5); od.updateMatrix(); ao.setMatrixAt(i, od.matrix); });
+    ao.computeBoundingSphere();
+    group.add(ao);
+  }
   group.add(rocks);
 
   // Broken basalt grains gathered just above the wash, each seated on the beach.
@@ -283,7 +346,7 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
     g.computeVertexNormals();
     const n = g.attributes.normal, col = new Float32Array(p.count * 3);
     for (let i = 0; i < p.count; i++) {
-      const up = n.getY(i) * 0.5 + 0.5, s = 0.45 + 0.7 * up * up + 0.1 * vnoise(p.getX(i) * 5, p.getZ(i) * 5);
+      const up = n.getY(i) * 0.5 + 0.5, s = (0.45 + 0.7 * up * up + 0.1 * vnoise(p.getX(i) * 5, p.getZ(i) * 5)) * (0.62 + 0.38 * Math.min(1, Math.max(0, (p.getY(i) + 0.8) / 1.6)));
       col[i * 3] = s; col[i * 3 + 1] = s; col[i * 3 + 2] = s;
     }
     g.setAttribute("color", new THREE.BufferAttribute(col, 3));
@@ -294,6 +357,7 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
     const x = (rng() - 0.5) * 560, z = rng() * 420;
     const d = z - shoreAt(x), h = heightAt(x, z);
     if (d < 11 || h > 78 || Math.hypot(x, z - 2) < 9) continue;
+    if (nearStation(x, z, 10)) continue;   // keep each chapter's viewpoint clear
     const sl = Math.abs(heightAt(x + 3, z) - h) + Math.abs(heightAt(x, z + 3) - h);
     if (sl > 8) continue;
     const dens = fbm(x * 0.045 + 5, z * 0.045 + 2);                      // same patches as the ground colour
@@ -301,7 +365,7 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
     const near = d < 42;
     trees.push([x, h, z, near ? 0.7 + rng() * 1.3 : 1.6 + rng() * 2.6, near ? 0.8 : 0.95]);
   }
-  const canopy = new THREE.InstancedMesh(bushGeo, new THREE.MeshBasicMaterial({ vertexColors: true }), trees.length);
+  const canopy = new THREE.InstancedMesh(bushGeo, (() => { const m = new THREE.MeshBasicMaterial({ vertexColors: true }); m.onBeforeCompile = tintShader; return m; })(), trees.length);
   const dummy = new THREE.Object3D(), tc = new THREE.Color();
   trees.forEach(([x, h, z, s, flat], i) => {
     dummy.position.set(x, h + s * 0.35, z); dummy.scale.set(s * 1.15, s * flat * 0.85, s * 1.15); dummy.rotation.y = rng() * 6.28; dummy.updateMatrix();
@@ -311,6 +375,40 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
   });
   canopy.frustumCulled = false;
   group.add(canopy);
+
+  /* grass tufts: slim two-tone blades in clusters on the meadow, thicker near the viewpoints */
+  {
+    const tg = new THREE.BufferGeometry(), tp = [], tcl = [];
+    for (let b = 0; b < 8; b++) {
+      const a = b * 2.4 + rng(), hh = 0.35 + rng() * 0.45, w = 0.035 + rng() * 0.03, ln = 0.12 + rng() * 0.2, ca = Math.cos(a), sa = Math.sin(a), ox = ca * 0.1, oz = sa * 0.1;
+      tp.push(ox - sa * w, 0, oz + ca * w, ox + sa * w, 0, oz - ca * w, ox + ca * ln, hh, oz + sa * ln);
+      tcl.push(0.4, 0.42, 0.3, 0.4, 0.42, 0.3, 1.1, 1.1, 0.75);
+    }
+    tg.setAttribute("position", new THREE.Float32BufferAttribute(tp, 3));
+    tg.setAttribute("color", new THREE.Float32BufferAttribute(tcl, 3));
+    const spots = [];
+    for (let tries = 0; tries < 30000 && spots.length < 2600; tries++) {
+      const near = rng() < 0.55, st = STATIONS[(rng() * 4) | 0];
+      const x = near ? st.x + (rng() - 0.5) * 120 : (rng() - 0.5) * 360, z = near ? st.z + (rng() - 0.5) * 120 : rng() * 300;
+      const d = z - shoreAt(x), h = heightAt(x, z);
+      if (d < 9 || h > 70 || nearStation(x, z, 3)) continue;
+      const sl = Math.abs(heightAt(x + 2, z) - h) + Math.abs(heightAt(x, z + 2) - h);
+      if (sl > 3.5) continue;
+      const patch = fbm(x * 0.045 + 5, z * 0.045 + 2);
+      if (patch < 0.4 + rng() * 0.15) continue;
+      spots.push([x, h, z]);
+    }
+    const tm = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    tm.onBeforeCompile = tintShader;
+    const tf = new THREE.InstancedMesh(tg, tm, spots.length), td = new THREE.Object3D(), tcc = new THREE.Color();
+    spots.forEach(([x, h, z], i) => {
+      td.position.set(x, h - 0.02, z); td.rotation.set(0, rng() * 6.28, 0); td.scale.setScalar(0.8 + rng() * 1.6); td.updateMatrix();
+      tf.setMatrixAt(i, td.matrix);
+      const k = mix3(C.leaf1, C.leaf2, rng()); const dry2 = rng() < 0.25; tcc.setRGB(k[0] * (dry2 ? 1.5 : 1.15), k[1] * (dry2 ? 1.25 : 1.15), k[2] * (dry2 ? 0.8 : 1.1)); tf.setColorAt(i, tcc);
+    });
+    tf.frustumCulled = false;
+    group.add(tf);
+  }
 
   /* a low sun over the water */
   const sun = new THREE.Mesh(new THREE.CircleGeometry(34, 40), new THREE.MeshBasicMaterial({ color: "#fff6dc", transparent: true, opacity: 0.85, fog: false, depthWrite: false }));
@@ -335,9 +433,30 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
     gulls.push({ m, r: 22 + rng() * 60, h: 7 + rng() * 24, sp: (0.05 + rng() * 0.06) * (rng() < 0.5 ? -1 : 1), ph: rng() * 6.28, fl: 2.4 + rng() * 2, cz: -24 + rng() * 30 });
   }
 
+  /* stars over the whole island, faded in by the night chapter */
+  const starPts = [];
+  for (let i = 0; i < 700; i++) {
+    const a = rng() * Math.PI * 2, e = 0.06 + rng() * 1.45, r = 820;
+    starPts.push(Math.cos(a) * Math.cos(e) * r, Math.sin(e) * r, Math.sin(a) * Math.cos(e) * r);
+  }
+  const starGeoW = new THREE.BufferGeometry();
+  starGeoW.setAttribute("position", new THREE.Float32BufferAttribute(starPts, 3));
+  const starMatW = new THREE.PointsMaterial({ color: "#fff7e6", size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false });
+  const starsW = new THREE.Points(starGeoW, starMatW);
+  starsW.frustumCulled = false;
+  group.add(starsW);
+
+  /* the crater breathes: a soft glow at the rim, driven per chapter */
+  const glowMatW = new THREE.MeshBasicMaterial({ color: "#ff7a2e", transparent: true, opacity: 0, depthWrite: false, fog: false });
+  const glowW = new THREE.Mesh(new THREE.CircleGeometry(7, 24), glowMatW);
+  glowW.position.set(VOLCANO.x, craterY + 2, VOLCANO.z);
+  glowW.renderOrder = 2;
+  group.add(glowW);
+
   function update(tA, camera) {
     waveTime.value = tA;
     updateFoam(tA);
+    glowW.quaternion.copy(camera.quaternion);
     for (const p of puffs) {
       const life = (tA * 0.05 * p.drift + p.phase) % 1;
       p.m.position.set(VOLCANO.x + life * 38, craterY + life * 52, VOLCANO.z - life * 6);
@@ -354,5 +473,5 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
       g.m.scale.set(1.5, 1.5 * flap, 1);
     }
   }
-  return { group, update, heightAt, shoreAt };
+  return { group, update, heightAt, shoreAt, tint: TINT, sunMat: sun.material, starMatW, glowMatW };
 }

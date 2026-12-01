@@ -1,7 +1,7 @@
 import {createSoundscape} from './soundscape.js';
 import {SOUND_PLACES} from './sound-places.js';
 import * as THREE from "three";
-import { createShoreWorld, shoreAt } from "./shore.js";
+import { createShoreWorld, shoreAt, STATIONS } from "./shore.js";
 
 /* ---------- tiny spring tween ---------- */
 const springs = [];
@@ -223,9 +223,8 @@ const moteMat = new THREE.PointsMaterial({ color: "#fff2dc", size: 0.22, transpa
 const motes = new THREE.Points(moteGeo, moteMat);
 scene.add(motes);
 
-/* ---------- the shore: a real place around the viewer ---------- */
-const WORLD_CHAPTER = 2;
-const WORLD_FOG = 0.0042;
+/* ---------- the island: every chapter is a real place around the viewer ---------- */
+const WORLD_FOG = 0.0023;
 const flatObjs = scene.children.filter((c) => c !== sky);
 const shore = createShoreWorld(THREE, {
   birdGeometry: gull, birdMaterial: birdMat,
@@ -245,6 +244,11 @@ let mistTarget = 0;
 /* view state for look-around: unbounded azimuth, shallow pitch */
 const look = { yaw: 0, pitch: 0.02, vel: 0 };
 const PITCH_UP = 0.32, PITCH_DOWN = -0.26;   // Windermere allows a longer look up than down; the caption must stay over ground
+function applyStation(i) {
+  const s = STATIONS[i];
+  camera.position.set(s.x, shore.heightAt(s.x, s.z) + 1.7, s.z);
+  look.yaw = s.yaw; look.pitch = s.pitch; look.vel = 0;
+}
 function applyMode(on) {
   worldMode = on;
   flatObjs.forEach((o) => { o.visible = !on; });
@@ -253,8 +257,7 @@ function applyMode(on) {
   camera.rotation.order = on ? "YXZ" : "XYZ";
   camera.rotation.set(0, 0, 0);
   if (on) {
-    look.yaw = 0; look.pitch = 0.02; look.vel = 0;
-    camera.position.set(0, shore.heightAt(0, 2) + 1.7, 2);
+    applyStation(chapter);
   } else {
     camera.position.set(0, 0, 0);
   }
@@ -265,19 +268,19 @@ function applyMode(on) {
 const CHAPTERS = [
   { skyTop: "#ffedd2", skyBot: "#f6d3a3", fog: ["#f6d3a3", 0.014], far: "#9a8874", mid: "#7a6a56", near: "#5f5346",
     volcano: 1, volcanoC: "#453b33", plume: 0.85, glow: 0.5, jungle: 0, sand: 0, water: 0, foam: 0,
-    birds: 0.25, stars: 0, motes: ["#fff2dc", 0.3], night: false,
-    caption: "The island is still being born.", whisper: "No roads, no voices. Only the mountain, breathing." },
+    birds: 0.25, stars: 0, motes: ["#fff2dc", 0.3], night: false, tint: "#ffd2a8", sun: 0.9,
+    caption: "Sulphur on the wind. The ground still warm.", whisper: "No roads, no voices. Only the mountain, breathing." },
   { skyTop: "#eef7ea", skyBot: "#d4ead9", fog: ["#d4ead9", 0.03], far: "#8ab48a", mid: "#5d8f5f", near: "#3c6b40",
     volcano: 0, volcanoC: "#4c5f4a", plume: 0, glow: 0, jungle: 0.9, sand: 0, water: 0, foam: 0,
-    birds: 0.3, stars: 0, motes: ["#f4ffef", 0.5], night: false,
+    birds: 0.3, stars: 0, motes: ["#f4ffef", 0.5], night: false, tint: "#eef3e2", sun: 0.7,
     caption: "The jungle keeps what the rain gives.", whisper: "Green on green on green." },
   { skyTop: "#fdf6e8", skyBot: "#cfe7e4", fog: ["#cfe7e4", 0.01], far: "#b9cdc6", mid: "#7d9a90", near: "#4c6660",
     volcano: 0.16, volcanoC: "#5e6a66", plume: 0.25, glow: 0, jungle: 0, sand: 1, water: 0.95, foam: 0.55,
-    birds: 0.45, stars: 0, motes: ["#ffffff", 0.22], night: true, brightSky: true,
+    birds: 0.45, stars: 0, motes: ["#ffffff", 0.22], night: true, brightSky: true, tint: "#ffffff", sun: 0.85,
     caption: "Black sand. White water. No footprints.", whisper: "Every black grain was once mountain." },
   { skyTop: "#0a0f24", skyBot: "#1b2340", fog: ["#1b2340", 0.028], far: "#232c4e", mid: "#1d2542", near: "#161c33",
     volcano: 0.4, volcanoC: "#20263f", plume: 0.2, glow: 0.75, jungle: 0, sand: 0, water: 0.35, foam: 0.18,
-    birds: 1, stars: 1, motes: ["#d8d2c0", 0.4], night: true,
+    birds: 1, stars: 1, motes: ["#d8d2c0", 0.4], night: true, tint: "#39456e", sun: 0,
     caption: "Ten thousand wings own the night.", whisper: "No keeper for three hundred years." },
 ];
 let chapter = 0;
@@ -290,6 +293,7 @@ const target = {
   volcanoC: new THREE.Color(CHAPTERS[0].volcanoC), motes: new THREE.Color(CHAPTERS[0].motes[0]),
   fogN: CHAPTERS[0].fog[1], volcano: 1, plume: 0.85, glow: 0.5, jungle: 0, sand: 0,
   water: 0, foam: 0, birds: 0.25, stars: 0, motesO: 0.3,
+  tint: new THREE.Color(CHAPTERS[0].tint), sunO: CHAPTERS[0].sun,
 };
 
 /* ---------- chrome ---------- */
@@ -303,7 +307,7 @@ const GREET = 2600;
 const chromeUI = [document.getElementById("masthead"), document.getElementById("dock")];
 const pinBtn = document.getElementById("pin-chrome");
 const hintBtn = document.getElementById("chrome-hint");
-let chromePinned = false, chromeZone = false;
+let chromePinned = false, chromeZone = false, switching = false, engaged = false;   // controls stay up until the first interaction
 try { chromePinned = localStorage.getItem("asuncion-chrome-pin") === "1"; } catch (_) {}
 const chromeHeld = () => chromeZone || chromeUI.some((el) => el.matches(":focus-within") || el.matches(":hover"));
 function blurInChrome() { const a = document.activeElement; if (a && chromeUI.some((el) => el.contains(a))) a.blur(); }
@@ -315,8 +319,13 @@ function retireChrome() {
 function wakeChrome() {
   clearTimeout(idleTimer);
   document.body.classList.add("chrome-on");
-  if (!chromePinned) idleTimer = setTimeout(retireChrome, GREET);
+  if (!chromePinned && engaged) idleTimer = setTimeout(retireChrome, GREET);
 }
+/* any tap, key or wheel engages the idle-retire; the wake never swallows the tap */
+const engage = () => { engaged = true; wakeChrome(); };
+addEventListener("pointerdown", engage, true);
+addEventListener("wheel", engage, { passive: true });
+addEventListener("keydown", (e) => { if (e.key.startsWith("Arrow") || e.key === "Tab") engage(); });
 function setChromePin(v) {
   chromePinned = v; pinBtn.setAttribute("aria-pressed", String(v));
   try { localStorage.setItem("asuncion-chrome-pin", v ? "1" : "0"); } catch (_) {}
@@ -331,6 +340,17 @@ addEventListener("pointermove", (e) => {
   if (chromeZone) wakeChrome();
 });
 document.addEventListener("pointerleave", () => { chromeZone = false; });
+/* global Left/Right step the faces (same wrap as Drift on). The dock and the
+   focused canvas keep their own arrow handling. */
+addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+  if (e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.defaultPrevented) return;
+  const t = e.target;
+  if (t === canvas || (dock && dock.contains(t))) return;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  if (document.querySelector('dialog[open], [role="dialog"]:not([hidden]), [aria-modal="true"]')) return;
+  setChapter((chapter + (e.key === "ArrowRight" ? 1 : CHAPTERS.length - 1)) % CHAPTERS.length);
+});
 addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !chromePinned) { chromeZone = false; clearTimeout(idleTimer); document.body.classList.remove("chrome-on"); blurInChrome(); }
   else if (e.key === "Tab") wakeChrome();
@@ -349,8 +369,10 @@ function setChapter(i) {
   target.glow = c.glow; target.jungle = c.jungle; target.sand = c.sand;
   target.water = c.water; target.foam = c.foam; target.birds = c.birds;
   target.stars = c.stars; target.motesO = c.motes[1];
+  target.tint.set(c.tint); target.sunO = c.sun;
+  if (worldMode) switching = true;   // cross to the new station under a wash of mist
   document.body.classList.toggle("night", c.night);
-  document.body.classList.toggle("in-shore", chapter === WORLD_CHAPTER);
+  document.body.classList.toggle("in-shore", chapter === 2);
   document.body.classList.toggle("bright-sky", !!c.brightSky);
   dots.forEach((d, j) => {
     const on = j === i;
@@ -360,7 +382,7 @@ function setChapter(i) {
   caption.classList.remove("show"); whisper.classList.remove("show");
   clearTimeout(whisperTimer);
   clearTimeout(shoreCueFirst); clearInterval(shoreCueTimer);
-  if (i === 2 && !reduceMotion) {
+  if (!reduceMotion) {
     shoreCueFirst = setTimeout(() => shoreCue(), 2400);
     shoreCueTimer = setInterval(() => shoreCue(), 5200);
   }
@@ -408,6 +430,8 @@ dock.addEventListener("click", (e) => {
   if (suppressDockClick) { e.preventDefault(); e.stopPropagation(); suppressDockClick = false; }
 }, true);
 dock.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+  if (document.querySelector('dialog[open], [role="dialog"]:not([hidden]), [aria-modal="true"]')) return;
   if (e.key === "ArrowRight") {
     e.preventDefault();
     setChapter((chapter + 1) % CHAPTERS.length);
@@ -460,7 +484,7 @@ addEventListener("pointerup", (e) => {
     look.vel = Math.max(-2.2, Math.min(2.2, look.vel));
   }
   if (dockPointer === e.pointerId) { dockPointer = null; return; } // dock taps never ripple the shore
-  if (moved < 12 && chapter === WORLD_CHAPTER && worldMode && e.clientY > innerHeight * 0.3 && e.clientY < innerHeight * 0.86) {
+  if (moved < 12 && worldMode && e.clientY > innerHeight * 0.3 && e.clientY < innerHeight * 0.86) {
     /* tap the sea: cast through the tap to the water plane */
     lookRay.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -((e.clientY / innerHeight) * 2 - 1)), camera);
     const dir = lookRay.ray.direction;
@@ -500,12 +524,16 @@ function tick() {
   const t = clock.elapsedTime;
   const tA = reduceMotion ? 0 : t;
 
-  /* leaving or entering the shore crosses a wash of mist, so the camera never jumps in view */
-  const wantWorld = chapter === WORLD_CHAPTER;
-  mistTarget = wantWorld !== worldMode ? 1 : 0;
+  /* entering the island, and every station change, crosses a wash of mist,
+     so the camera never jumps in view */
+  const wantWorld = true;
+  mistTarget = wantWorld !== worldMode || switching ? 1 : 0;
   mistMat.uniforms.o.value = lerp(mistMat.uniforms.o.value, mistTarget, 1 - Math.exp(-(reduceMotion ? 14 : 7) * Math.min(rawDt, 0.4)));  // wall-clock, so a slow frame rate cannot stretch the wash
   mistMat.uniforms.color.value.copy(scene.fog.color);
-  if (mistTarget === 1 && mistMat.uniforms.o.value > 0.97) applyMode(wantWorld);
+  if (mistTarget === 1 && mistMat.uniforms.o.value > 0.97) {
+    if (wantWorld !== worldMode) applyMode(wantWorld);
+    if (switching) { applyStation(chapter); switching = false; }
+  }
   canvas.dataset.mist = mistMat.uniforms.o.value.toFixed(2);
 
   if (worldMode) {
@@ -530,7 +558,8 @@ function tick() {
     camera.lookAt(camX * 0.4, camY * 0.3 + 0.6, -20);
   }
 
-  const k = 1 - Math.exp(-1.6 * dt);
+  // wall-clock easing: slow frame rates (software GL) must still settle the palette
+  const k = 1 - Math.exp(-1.6 * Math.min(rawDt, 0.5));
   lerpColor(skyMat.uniforms.top.value, target.skyTop, k);
   lerpColor(skyMat.uniforms.bottom.value, target.skyBot, k);
   lerpColor(scene.fog.color, target.fog, k);
@@ -551,6 +580,12 @@ function tick() {
   birdMat.opacity = lerp(birdMat.opacity, target.birds, k);
   moteMat.opacity = lerp(moteMat.opacity, target.motesO, k);
   glowMat.opacity = lerp(glowMat.opacity, target.glow * (0.7 + Math.sin(tA * 2.1) * 0.3), k);
+
+  /* world palette: day-to-night tint, sun, stars and the crater glow */
+  lerpColor(shore.tint.value, target.tint, k);
+  shore.sunMat.opacity = lerp(shore.sunMat.opacity, target.sunO, k);
+  shore.starMatW.opacity = lerp(shore.starMatW.opacity, target.stars, k);
+  shore.glowMatW.opacity = lerp(shore.glowMatW.opacity, target.glow * (0.7 + Math.sin(tA * 2.1) * 0.3), k);
 
   /* steam plume: rise, drift with wind, fade, loop */
   for (const p of plume) {
