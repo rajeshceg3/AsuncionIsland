@@ -25,6 +25,28 @@ export function shoreAt(x) {
     - 20 * Math.exp(-(((x - 58) / 20) ** 2))
     - 16 * Math.exp(-(((x + 66) / 17) ** 2));
 }
+/* camera stations: one per chapter, each a real spot on the island.
+   yaw is the look-around value (the renderer applies a -0.72 offset). */
+export const STATIONS = [
+  { x: 0, z: 30, yaw: -2.35, pitch: 0.16 },    // volcano: from the beach, facing the cone
+  { x: -12, z: 118, yaw: 0.58, pitch: -0.08 }, // jungle: on the flank, over the canopy to the sea
+  { x: 0, z: 2, yaw: 0, pitch: 0.02 },         // shore: standing on the black sand
+  { x: 52, z: -6, yaw: 2.29, pitch: 0.06 },    // wings: on the high point, along the cove
+];
+const nearStation = (x, z, r) => STATIONS.some((s) => Math.hypot(x - s.x, z - s.z) < r);
+
+/* global day-to-night tint shared by every lit world material */
+const TINT = { value: null };
+function tintShader(sh) {
+  sh.uniforms.uTint = TINT;
+  sh.fragmentShader =
+    "uniform vec3 uTint;\n" +
+    sh.fragmentShader.replace(
+      "#include <color_fragment>",
+      "#include <color_fragment>\n diffuseColor.rgb *= uTint;",
+    );
+}
+
 const VOLCANO = { x: 20, z: 320, h: 165, r: 250 };
 export function heightAt(x, z) {
   const d = z - shoreAt(x);
@@ -113,6 +135,7 @@ function buildTerrain() {
   geo.setAttribute("color", new THREE_.BufferAttribute(col, 3));
   const material = new THREE_.MeshBasicMaterial({ vertexColors: true });
   material.onBeforeCompile = shader => {
+    tintShader(shader);
     shader.vertexShader = 'varying vec3 vGround;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = position;');
     shader.fragmentShader = 'varying vec3 vGround;\n' + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
       float grain = fract(sin(dot(floor(vGround.xz * 95.0),vec2(127.1,311.7))) * 43758.5453);
@@ -148,6 +171,7 @@ function rockGeometry(rng, tall) {
 let THREE_;
 export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMaterial }) {
   THREE_ = THREE;
+  if (!TINT.value) TINT.value = new THREE.Color(1, 1, 1);
   const group = new THREE.Group();
   group.visible = false;
   const rng = rngFrom(20261105);
@@ -179,6 +203,7 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
   const seaMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   const waveTime = { value: 0 };
   seaMat.onBeforeCompile = (sh) => {
+    tintShader(sh);
     sh.uniforms.uTime = waveTime;
     sh.vertexShader = "uniform float uTime;\n" + sh.vertexShader.replace("#include <begin_vertex>",
       "#include <begin_vertex>\n transformed.y += (sin(position.x * 0.045 + uTime * 0.7) + sin(position.z * 0.06 - uTime * 0.55) + sin((position.x + position.z) * 0.11 + uTime * 1.1) * 0.5) * 0.035;");
@@ -195,7 +220,7 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
     const ix = [];
     for (let i = 0; i < FN; i++) { const a = i * 2; ix.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
     geo.setIndex(ix);
-    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    const m = new THREE.Mesh(geo, (() => { const fm = new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); fm.onBeforeCompile = tintShader; return fm; })());
     m.frustumCulled = false;
     group.add(m);
     return { m, k };
@@ -227,6 +252,7 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
   }
   const rockGeos = [0, 1, 2, 3].map(() => rockGeometry(rng, 0.7 + rng() * 0.5));
   const rockMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  rockMat.onBeforeCompile = tintShader;
   const rubbleSpots = [];
   for (let c = 0; c < 70; c++) {
     const x = (rng() - 0.5) * 300, d = 2 + Math.pow(rng(), 1.6) * 110;
@@ -237,7 +263,7 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
     for (let i = 0; i < n; i++) {
       const x = cx + (rng() - 0.5) * 12, z = cz + (rng() - 0.5) * 12;
       const near = Math.hypot(x, z - 2);
-      if (near < 7) continue;
+      if (near < 7 || nearStation(x, z, 6)) continue;
       if (z < shoreAt(x) + 0.4) continue;
       const big = rng() < 0.12 && near > 18 ? 2.4 : 1;
       const s = (0.3 + rng() * 1.1) * big;
@@ -294,6 +320,7 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
     const x = (rng() - 0.5) * 560, z = rng() * 420;
     const d = z - shoreAt(x), h = heightAt(x, z);
     if (d < 11 || h > 78 || Math.hypot(x, z - 2) < 9) continue;
+    if (nearStation(x, z, 10)) continue;   // keep each chapter's viewpoint clear
     const sl = Math.abs(heightAt(x + 3, z) - h) + Math.abs(heightAt(x, z + 3) - h);
     if (sl > 8) continue;
     const dens = fbm(x * 0.045 + 5, z * 0.045 + 2);                      // same patches as the ground colour
@@ -301,7 +328,7 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
     const near = d < 42;
     trees.push([x, h, z, near ? 0.7 + rng() * 1.3 : 1.6 + rng() * 2.6, near ? 0.8 : 0.95]);
   }
-  const canopy = new THREE.InstancedMesh(bushGeo, new THREE.MeshBasicMaterial({ vertexColors: true }), trees.length);
+  const canopy = new THREE.InstancedMesh(bushGeo, (() => { const m = new THREE.MeshBasicMaterial({ vertexColors: true }); m.onBeforeCompile = tintShader; return m; })(), trees.length);
   const dummy = new THREE.Object3D(), tc = new THREE.Color();
   trees.forEach(([x, h, z, s, flat], i) => {
     dummy.position.set(x, h + s * 0.35, z); dummy.scale.set(s * 1.15, s * flat * 0.85, s * 1.15); dummy.rotation.y = rng() * 6.28; dummy.updateMatrix();
@@ -335,9 +362,30 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
     gulls.push({ m, r: 22 + rng() * 60, h: 7 + rng() * 24, sp: (0.05 + rng() * 0.06) * (rng() < 0.5 ? -1 : 1), ph: rng() * 6.28, fl: 2.4 + rng() * 2, cz: -24 + rng() * 30 });
   }
 
+  /* stars over the whole island, faded in by the night chapter */
+  const starPts = [];
+  for (let i = 0; i < 700; i++) {
+    const a = rng() * Math.PI * 2, e = 0.06 + rng() * 1.45, r = 820;
+    starPts.push(Math.cos(a) * Math.cos(e) * r, Math.sin(e) * r, Math.sin(a) * Math.cos(e) * r);
+  }
+  const starGeoW = new THREE.BufferGeometry();
+  starGeoW.setAttribute("position", new THREE.Float32BufferAttribute(starPts, 3));
+  const starMatW = new THREE.PointsMaterial({ color: "#fff7e6", size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false });
+  const starsW = new THREE.Points(starGeoW, starMatW);
+  starsW.frustumCulled = false;
+  group.add(starsW);
+
+  /* the crater breathes: a soft glow at the rim, driven per chapter */
+  const glowMatW = new THREE.MeshBasicMaterial({ color: "#ff7a2e", transparent: true, opacity: 0, depthWrite: false, fog: false });
+  const glowW = new THREE.Mesh(new THREE.CircleGeometry(7, 24), glowMatW);
+  glowW.position.set(VOLCANO.x, craterY + 2, VOLCANO.z);
+  glowW.renderOrder = 2;
+  group.add(glowW);
+
   function update(tA, camera) {
     waveTime.value = tA;
     updateFoam(tA);
+    glowW.quaternion.copy(camera.quaternion);
     for (const p of puffs) {
       const life = (tA * 0.05 * p.drift + p.phase) % 1;
       p.m.position.set(VOLCANO.x + life * 38, craterY + life * 52, VOLCANO.z - life * 6);
@@ -354,5 +402,5 @@ export function createShoreWorld(THREE, { birdGeometry, birdMaterial, plumeMater
       g.m.scale.set(1.5, 1.5 * flap, 1);
     }
   }
-  return { group, update, heightAt, shoreAt };
+  return { group, update, heightAt, shoreAt, tint: TINT, sunMat: sun.material, starMatW, glowMatW };
 }
