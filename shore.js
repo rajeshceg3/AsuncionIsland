@@ -31,7 +31,7 @@ export const STATIONS = [
   { x: 0, z: 30, yaw: -2.35, pitch: 0.16 },    // volcano: from the beach, facing the cone
   { x: -12, z: 118, yaw: 0.58, pitch: -0.08 }, // jungle: on the flank, over the canopy to the sea
   { x: 0, z: 2, yaw: 0, pitch: 0.02 },         // shore: standing on the black sand
-  { x: 52, z: -6, yaw: 2.29, pitch: 0.06 },    // wings: on the high point, along the cove
+  { x: 34, z: 4, yaw: 1.9, pitch: 0.1 },    // wings: on the high point, along the cove
 ];
 const nearStation = (x, z, r) => STATIONS.some((s) => Math.hypot(x - s.x, z - s.z) < r);
 

@@ -540,7 +540,8 @@ function tick() {
     camera.lookAt(camX * 0.4, camY * 0.3 + 0.6, -20);
   }
 
-  const k = 1 - Math.exp(-1.6 * dt);
+  // wall-clock easing: slow frame rates (software GL) must still settle the palette
+  const k = 1 - Math.exp(-1.6 * Math.min(rawDt, 0.5));
   lerpColor(skyMat.uniforms.top.value, target.skyTop, k);
   lerpColor(skyMat.uniforms.bottom.value, target.skyBot, k);
   lerpColor(scene.fog.color, target.fog, k);
