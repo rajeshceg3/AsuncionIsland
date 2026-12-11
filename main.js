@@ -519,7 +519,7 @@ const clock = new THREE.Clock();
 let updMs = 0;
 let camX = 0, camY = 0;
 function tick() {
-  const rawDt = clock.getDelta();
+  const rawDt = Math.max(0, clock.getDelta());
   const dt = Math.min(rawDt, 0.05);
   const t = clock.elapsedTime;
   const tA = reduceMotion ? 0 : t;
